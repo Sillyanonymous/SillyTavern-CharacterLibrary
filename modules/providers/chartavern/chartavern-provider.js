@@ -127,7 +127,7 @@ class ChartavernProvider extends ProviderBase {
 
     get linkStatFields() {
         return {
-            stat1: { icon: 'fa-solid fa-download', label: 'Downloads' },
+            stat1: { icon: 'fa-solid fa-comments', label: 'Chats' },
             stat2: { icon: 'fa-solid fa-heart', label: 'Likes' },
             stat3: { icon: 'fa-solid fa-coins', label: 'Tokens' },
         };
@@ -352,24 +352,15 @@ class ChartavernProvider extends ProviderBase {
             const parts = path.split('/');
             if (parts.length < 2) return null;
 
-            // Detail API uses different field names than search: analytics_downloads, tokenTotal.
-            // It has no likes/favorites field, so fall back to a search query for that.
+            // The detail payload carries analytics_chats and likesData, so everything the stats
+            // row needs arrives in one request (no separate search hop).
             const data = await fetchCharacterDetail(parts[0], parts[1], api?.apiRequest);
             const card = data?.card;
             if (!card) return null;
 
-            // Try to get likes from a search hit matched by path
-            let likes = null;
-            try {
-                const slug = parts[1];
-                const searchData = await searchCards({ query: slug, sort: 'most_popular', page: 1, limit: 10 }, api?.apiRequest);
-                const match = (searchData?.hits || []).find(h => h.path === path);
-                if (match) likes = match.likes ?? null;
-            } catch (_) { /* search is best-effort */ }
-
             return {
-                stat1: card.analytics_downloads ?? null,
-                stat2: likes,
+                stat1: card.analytics_chats ?? null,
+                stat2: card.likes ?? null,
                 stat3: card.tokenTotal ?? null
             };
         } catch (e) {

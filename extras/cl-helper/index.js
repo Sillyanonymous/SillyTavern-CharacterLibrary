@@ -753,9 +753,14 @@ function captureCtExpiry(setCookieHeader) {
 
 // CT API paths the proxy is allowed to forward (read-only endpoints only).
 const CT_ALLOWED_PATHS = [
+    // Legacy /api REST routes (kept so an older extension build still works against this plugin)
     /^\/api\/search\/cards\b/,
     /^\/api\/character\/[^/]+\/[^/]+$/,
     /^\/api\/catalog\/top-tags$/,
+    // SvelteKit __data.json endpoints the current site serves (search, detail, tag catalogue)
+    /^\/search\/cards\/__data\.json$/,
+    /^\/character\/[^/]+\/[^/]+\/__data\.json$/,
+    /^\/tags\/__data\.json$/,
 ];
 
 function registerCharacterTavernRoutes(router) {
@@ -928,6 +933,68 @@ function registerCharacterTavernRoutes(router) {
         } catch (err) {
             console.error('[cl-helper] CT proxy error:', err.message);
             res.status(502).json({ error: 'Failed to reach CharacterTavern' });
+        }
+    });
+}
+
+// =============================================================================
+// CharaVault: read-only relay. charavault.net answers without
+// Access-Control-Allow-Origin, so the extension's browser fetch is blocked by CORS;
+// this relays GETs server-side with the same allowlist pattern as /ct-proxy.
+// =============================================================================
+
+const CV_ALLOWED_PATHS = [
+    /^\/api\/cards$/,
+    /^\/api\/cards\/rating$/,
+    /^\/api\/cards\/similar$/,
+    /^\/api\/tags$/,
+    /^\/api\/cards\/[^/]+\/[^/]+\/lorebooks$/,
+    /^\/api\/cards\/download\/[^/]+\/[^/]+$/,
+    /^\/cards\/thumb\/[^/]+\/[^/]+$/,
+    /^\/api\/cards\/[^/]+\/[^/]+$/,
+];
+
+function registerCharaVaultRoutes(router) {
+    // POST /cv-proxy  body: { path: '/api/cards?q=...', appPassword?, gatewayKey? }
+    // Upstream is GET only; JSON/text or binary (PNG) comes back verbatim.
+    router.post('/cv-proxy', async (req, res) => {
+        const { path: rawPath, appPassword, gatewayKey } = req.body ?? {};
+        if (typeof rawPath !== 'string' || rawPath.length > 2048 || !rawPath.startsWith('/')) {
+            return res.status(400).json({ error: 'path must start with /' });
+        }
+        for (const v of [appPassword, gatewayKey]) {
+            if (v !== undefined && (typeof v !== 'string' || v.length > 512)) {
+                return res.status(400).json({ error: 'Invalid credential field' });
+            }
+        }
+        let target;
+        try {
+            target = new URL(rawPath, 'https://charavault.net');
+        } catch {
+            return res.status(400).json({ error: 'Malformed path' });
+        }
+        if (target.hostname !== 'charavault.net' || !CV_ALLOWED_PATHS.some(re => re.test(target.pathname))) {
+            return res.status(403).json({ error: 'Proxy path not allowed' });
+        }
+        const headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Accept': '*/*',
+        };
+        if (appPassword) headers['X-App-Password'] = appPassword;
+        if (gatewayKey) headers['Authorization'] = `Bearer ${gatewayKey}`;
+        try {
+            const response = await fetch(target.toString(), { headers, redirect: 'follow' });
+            const contentType = response.headers.get('content-type') || '';
+            res.status(response.status);
+            res.set('Content-Type', contentType || 'application/octet-stream');
+            if (/json|text/i.test(contentType)) {
+                res.send(await response.text());
+            } else {
+                res.send(Buffer.from(await response.arrayBuffer()));
+            }
+        } catch (err) {
+            console.warn('[cl-helper] CharaVault proxy error:', err.message);
+            res.status(502).json({ error: 'Failed to reach CharaVault' });
         }
     });
 }
@@ -4556,6 +4623,7 @@ export async function init(router) {
     registerPygmalionRoutes(router);
     registerBotbooruRoutes(router);
     registerCharacterTavernRoutes(router);
+    registerCharaVaultRoutes(router);
     registerDataCatRoutes(router);
     registerImgchestRoutes(router);
     registerCivitaiRoutes(router);

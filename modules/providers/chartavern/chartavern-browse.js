@@ -922,7 +922,9 @@ function renderTagsList(filter = '') {
     }
 
     const filtered = filter
-        ? ctTopTags.filter(t => t.tag.toLowerCase().includes(filter.toLowerCase()))
+        ? ctTopTags.filter(t =>
+            (t.label || t.tag).toLowerCase().includes(filter.toLowerCase()) ||
+            t.tag.toLowerCase().includes(filter.toLowerCase()))
         : ctTopTags;
 
     if (filtered.length === 0) {
@@ -952,7 +954,7 @@ function renderTagsList(filter = '') {
         return `
             <div class="browse-tag-filter-item" data-tag-name="${escapeHtml(tag)}">
                 <button class="browse-tag-state-btn ${stateClass}" title="${stateTitle}">${stateIcon}</button>
-                <span class="tag-label">${escapeHtml(tag)}</span>
+                <span class="tag-label">${escapeHtml(t.label || t.tag)}</span>
                 <span class="tag-count">${formatNumber(count)}</span>
             </div>
         `;
@@ -1620,9 +1622,8 @@ class ChartavernBrowseView extends BrowseView {
             <div class="browse-sort-container">
                 <select id="ctSortSelect" class="glass-select" title="Sort order">
                     <option value="most_popular" selected>🔥 Most Popular</option>
-                    <option value="trending">📈 Trending</option>
+                    <option value="best">✨ Best Match</option>
                     <option value="newest">🆕 Newest</option>
-                    <option value="oldest">🕐 Oldest</option>
                     <option value="most_likes">❤️ Most Liked</option>
                 </select>
             </div>

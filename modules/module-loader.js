@@ -365,6 +365,7 @@ async function initModuleSystem() {
     // Providers - must be Tier 1 because ProviderRegistry is queried
     // during character grid rendering (link indicators, taglines, etc.)
     loadModuleCSS('./providers/browse-shared.css');
+    loadModuleCSS('./providers/charavault/charavault-browse.css');
     loadModuleCSS('./providers/chub/chub-browse.css');
     loadModuleCSS('./providers/chartavern/chartavern-browse.css');
     loadModuleCSS('./providers/pygmalion/pygmalion-browse.css');
@@ -383,6 +384,7 @@ async function initModuleSystem() {
             { name: 'janitorai', load: () => import('./providers/janitorai/janitorai-provider.js') },
             { name: 'janny', load: () => import('./providers/janny/janny-provider.js') },
             { name: 'chartavern', load: () => import('./providers/chartavern/chartavern-provider.js') },
+            { name: 'charavault', load: () => import('./providers/charavault/charavault-provider.js') },
             { name: 'pygmalion', load: () => import('./providers/pygmalion/pygmalion-provider.js') },
             { name: 'wyvern', load: () => import('./providers/wyvern/wyvern-provider.js') },
             { name: 'datacat', load: () => import('./providers/datacat/datacat-provider.js') },
