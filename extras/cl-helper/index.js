@@ -997,6 +997,33 @@ function registerCharaVaultRoutes(router) {
             res.status(502).json({ error: 'Failed to reach CharaVault' });
         }
     });
+
+    // GET /cv-thumb/:folder/:file - card thumbnails. charavault.net serves them with
+    // `Cross-Origin-Resource-Policy: same-site`, which makes the browser refuse them as <img>
+    // from SillyTavern's origin (ERR_BLOCKED_BY_RESPONSE.NotSameSite), so the bytes are relayed here.
+    router.get('/cv-thumb/:folder/:file', async (req, res) => {
+        const folder = String(req.params.folder || '');
+        const file = String(req.params.file || '');
+        if (!folder || !file || folder.includes('..') || file.includes('..') || folder.length > 200 || file.length > 300) {
+            return res.status(400).end();
+        }
+        const url = `https://charavault.net/cards/thumb/${encodeURIComponent(folder)}/${encodeURIComponent(file)}`;
+        try {
+            const upstream = await fetch(url, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'image/*,*/*',
+                },
+            });
+            if (!upstream.ok) return res.status(upstream.status).end();
+            res.set('Content-Type', upstream.headers.get('content-type') || 'image/png');
+            res.set('Cache-Control', 'public, max-age=3600');
+            res.send(Buffer.from(await upstream.arrayBuffer()));
+        } catch (err) {
+            console.warn('[cl-helper] CharaVault thumb error:', err.message);
+            res.status(502).end();
+        }
+    });
 }
 
 // =============================================================================

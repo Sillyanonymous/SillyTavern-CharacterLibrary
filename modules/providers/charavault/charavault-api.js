@@ -114,7 +114,12 @@ export function getCvHeaders() {
  * @returns {string}
  */
 export function cvThumbUrl(folder, file) {
-    return `${getCvCdnBase()}/cards/thumb/${encodeURIComponent(folder)}/${encodeURIComponent(file)}`;
+    const gw = (_getSetting?.('charavaultGatewayCdnUrl') || '').trim().replace(/\/+$/, '');
+    if (gw) return `${gw}/cards/thumb/${encodeURIComponent(folder)}/${encodeURIComponent(file)}`;
+    // charavault.net serves thumbnails with `Cross-Origin-Resource-Policy: same-site`, so the
+    // browser refuses to paint them as <img> from SillyTavern's origin (ERR_BLOCKED_BY_RESPONSE.
+    // NotSameSite). cl-helper's /cv-thumb route relays the bytes from the ST server instead.
+    return `/api${CL_HELPER_PLUGIN_BASE}/cv-thumb/${encodeURIComponent(folder)}/${encodeURIComponent(file)}`;
 }
 
 /**
