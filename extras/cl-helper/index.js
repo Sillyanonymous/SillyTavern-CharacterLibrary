@@ -998,6 +998,23 @@ function registerCharaVaultRoutes(router) {
         }
     });
 
+    // GET /cv-icon - provider icon for the online-tab selector. charavault.net/favicon.ico is served
+    // as SVG with `Cross-Origin-Resource-Policy: same-site`, so the browser refuses it as <img>
+    // from SillyTavern's origin; relay the bytes here instead.
+    router.get('/cv-icon', async (req, res) => {
+        try {
+            const upstream = await fetch('https://charavault.net/favicon.ico', {
+                headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', 'Accept': 'image/*,*/*' },
+            });
+            if (!upstream.ok) return res.status(404).end();
+            res.set('Content-Type', upstream.headers.get('content-type') || 'image/svg+xml');
+            res.set('Cache-Control', 'public, max-age=86400');
+            res.send(Buffer.from(await upstream.arrayBuffer()));
+        } catch (err) {
+            res.status(502).end();
+        }
+    });
+
     // GET /cv-thumb/:folder/:file - card thumbnails. charavault.net serves them with
     // `Cross-Origin-Resource-Policy: same-site`, which makes the browser refuse them as <img>
     // from SillyTavern's origin (ERR_BLOCKED_BY_RESPONSE.NotSameSite), so the bytes are relayed here.

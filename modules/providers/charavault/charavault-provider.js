@@ -2,7 +2,7 @@
 
 import { ProviderBase } from '../provider-interface.js';
 import CoreAPI from '../../core-api.js';
-import { assignGalleryId, importFromPng, slugify } from '../provider-utils.js';
+import { assignGalleryId, importFromPng, slugify, CL_HELPER_PLUGIN_BASE } from '../provider-utils.js';
 import charavaultBrowseView, { markCvCardImported } from './charavault-browse.js';
 import {
     initCvApi,
@@ -30,7 +30,9 @@ class CharaVaultProvider extends ProviderBase {
     get id() { return 'charavault'; }
     get name() { return 'CharaVault'; }
     get icon() { return 'fa-solid fa-vault'; }
-    get iconUrl() { return `${getCvCdnBase()}/favicon.ico`; }
+    // Favicon is served with CORP: same-site (blocked as <img> from ST's origin), so it is
+    // relayed through cl-helper's /cv-icon route; FontAwesome `icon` stays as the no-plugin fallback.
+    get iconUrl() { return `/api${CL_HELPER_PLUGIN_BASE}/cv-icon`; }
     get browseView() { return charavaultBrowseView; }
 
     // ── Lifecycle ───────────────────────────────────────────
