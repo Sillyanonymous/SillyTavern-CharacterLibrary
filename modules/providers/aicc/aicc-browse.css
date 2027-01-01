@@ -1,0 +1,25 @@
+/* AICharacterCards provider styles */
+
+.aicc-modal-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-bottom: 10px;
+    font-size: 0.9em;
+    opacity: 0.9;
+}
+
+.aicc-modal-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.aicc-modal-stat i {
+    opacity: 0.75;
+}
+
+#aiccCharModal .browse-card-creator-link,
+#aiccGrid .browse-card-creator-link {
+    cursor: default;
+}

@@ -1044,6 +1044,53 @@ function registerCharaVaultRoutes(router) {
 }
 
 // =============================================================================
+// AICharacterCards: read-only JSON relay. api.aicharactercards.com answers JSON without
+// Access-Control-Allow-Origin, so browser fetches from ST's origin are CORS-blocked.
+// (Card images / PNG files on the same host ARE served with ACAO * + CORP cross-origin and
+// are loaded directly by the extension, so no binary relay is needed here.)
+// =============================================================================
+
+const AICC_ALLOWED_PATHS = [
+    /^\/api\/cards$/,
+    /^\/api\/cards\/[^/]+$/,
+];
+
+function registerAiccRoutes(router) {
+    // POST /aicc-proxy  body: { path: '/api/cards?skip=0&limit=24&search=dragon' }
+    router.post('/aicc-proxy', async (req, res) => {
+        const { path: rawPath } = req.body ?? {};
+        if (typeof rawPath !== 'string' || rawPath.length > 2048 || !rawPath.startsWith('/api/')) {
+            return res.status(400).json({ error: 'path must start with /api/' });
+        }
+        let target;
+        try {
+            target = new URL(rawPath, 'https://api.aicharactercards.com');
+        } catch {
+            return res.status(400).json({ error: 'Malformed path' });
+        }
+        if (target.hostname !== 'api.aicharactercards.com' || !AICC_ALLOWED_PATHS.some(re => re.test(target.pathname))) {
+            return res.status(403).json({ error: 'Proxy path not allowed' });
+        }
+        try {
+            const upstream = await fetch(target.toString(), {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'application/json',
+                },
+                redirect: 'follow',
+            });
+            const text = await upstream.text();
+            res.status(upstream.status);
+            res.set('Content-Type', upstream.headers.get('content-type') || 'application/json');
+            res.send(text);
+        } catch (err) {
+            console.warn('[cl-helper] AICharacterCards proxy error:', err.message);
+            res.status(502).json({ error: 'Failed to reach AICharacterCards' });
+        }
+    });
+}
+
+// =============================================================================
 // DataCat: token session + extraction + read-only API proxy
 // =============================================================================
 
@@ -4668,6 +4715,7 @@ export async function init(router) {
     registerBotbooruRoutes(router);
     registerCharacterTavernRoutes(router);
     registerCharaVaultRoutes(router);
+    registerAiccRoutes(router);
     registerDataCatRoutes(router);
     registerImgchestRoutes(router);
     registerCivitaiRoutes(router);
