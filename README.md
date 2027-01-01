@@ -617,13 +617,16 @@ No gallery downloads, version history, or alternate greetings.
 
 #### Cloudflare and the userscript
 
-JannyAI Cloudflare-gates its card pages, and the card page is where the character actually lives. Browsing and searching still work without anything extra, but an import without the userscript gets you the name, avatar, tags, and the site blurb as creator's notes, with no description, no greeting, no scenario, and no example dialogue. That is a stub, not a character. Treat the userscript as required:
+JannyAI Cloudflare-gates its card pages, and the card page is where the character actually lives. Browsing and searching still work without anything extra, but the definition and greeting can only be read by something that can get past that challenge.
 
-1. Install a userscript manager (Tampermonkey or Violentmonkey)
-2. Add `extras/cl-janitor-bridge.user.js` from this repository
-3. Reload the Character Library tab
+Two supported ways (either one works):
 
-The userscript makes the gated request from your own browser and hands back only the result. The DataCat provider uses the same userscript for its Hampter sorts, so one install covers both. It has nothing to do with the JanitorAI provider, which uses a real browser instead. If definitions stop loading even with it installed, your Cloudflare pass has probably expired: open jannyai.com in the same browser, let it load, then reopen the preview.
+1. **cl-helper plugin (recommended, no userscript):** install `extras/cl-helper` as described in the README's cl-helper section. Its hosted browser clears Cloudflare and reads the card page for you, using the same browser settings as the JanitorAI provider (Settings > Online > JanitorAI). Nothing to install in your own browser.
+2. **Userscript bridge:** install a userscript manager (Tampermonkey or Violentmonkey), add `extras/cl-janitor-bridge.user.js`, then reload the Character Library tab. The script makes the gated request from your own browser and hands back only the result.
+
+Without either one, the definition cannot be read. Character Library now refuses that import outright (the preview's Import button stays on **Definition unavailable** and the provider errors with the steps above) instead of saving a portrait-only stub with no description, greeting, scenario or example dialogue.
+
+In this fork the cl-helper plugin is enabled for JannyAI as well as the JanitorAI provider (new `/jannyai-browser-fetch` route). If definitions stop loading even with a transport installed, your Cloudflare pass has probably expired: open jannyai.com in that browser, let it load, then reopen the preview.
 
 </details>
 

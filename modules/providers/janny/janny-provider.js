@@ -5,7 +5,7 @@
 
 import { ProviderBase } from '../provider-interface.js';
 import CoreAPI from '../../core-api.js';
-import { assignGalleryId, importFromPng, proxyEncode } from '../provider-utils.js';
+import { assignGalleryId, importFromPng, proxyEncode, CL_HELPER_PLUGIN_BASE } from '../provider-utils.js';
 import { initJanitorBridge, isJanitorBridgeAvailable, janitorBridgeFetch } from '../janitor-bridge.js';
 import jannyBrowseView from './janny-browse.js';
 import {
@@ -73,6 +73,21 @@ async function fetchHtmlPage(url, opts = {}) {
         console.warn('[JannyProvider] corsproxy.io strategy failed:', e.message);
     }
 
+    // Strategy 1b: cl-helper's hosted browser. Cloudflare lets that browser through (it is the
+    // same transport the JanitorAI provider uses), so it reads the card HTML without the
+    // companion userscript. Uses the JanitorAI browser settings (managed or explicit endpoint);
+    // silently skipped when the plugin is not installed.
+    try {
+        const html = await clHelperFetchHtml(url);
+        if (html) {
+            console.info('[JannyProvider] Page fetched via cl-helper browser');
+            return html;
+        }
+    } catch (e) {
+        errors.push(`cl-helper: ${e.message}`);
+        console.warn('[JannyProvider] cl-helper browser strategy failed:', e.message);
+    }
+
     // Strategy 2: Puter.js WISP relay (only if not known-broken)
     if (!_puterBroken) {
         try {
@@ -103,6 +118,39 @@ async function fetchHtmlPage(url, opts = {}) {
     // User-facing Cloudflare copy lives at the browse surface; the throw keeps the real reasons
     // so callers that log e.message still see what actually failed.
     throw new Error(`All page transports failed: ${errors.join(' | ')}`);
+}
+
+/**
+ * Fetch a JannyAI character page through cl-helper's hosted browser (extras/cl-helper route
+ * /jannyai-browser-fetch). It reuses the JanitorAI provider's browser settings: managed mode
+ * lets the plugin launch its own Chromium, otherwise the configured CDP endpoint is used.
+ * Throws with a readable message when the plugin is absent or the browser fails.
+ */
+async function clHelperFetchHtml(url) {
+    const mode = CoreAPI.getSetting('janitoraiBrowserMode') || 'managed';
+    const endpoint = (CoreAPI.getSetting('janitoraiBrowserEndpoint') || '').trim();
+    if (mode !== 'managed' && !endpoint) throw new Error('no browser endpoint configured');
+
+    const target = mode === 'managed' ? { managed: true } : { endpoint };
+    const timeout = AbortSignal.timeout(150000);
+    let resp;
+    try {
+        resp = await CoreAPI.apiRequest(`${CL_HELPER_PLUGIN_BASE}/jannyai-browser-fetch`, 'POST', { ...target, url }, {
+            signal: timeout,
+        });
+    } catch (e) {
+        if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new Error('the browser did not answer in time');
+        throw new Error('cl-helper is not installed');
+    }
+    if (!resp) throw new Error('cl-helper did not respond');
+    let data = null;
+    try { data = await resp.json(); } catch { /* non-JSON body */ }
+    if (!resp.ok || data?.ok === false) {
+        throw new Error(data?.error || `cl-helper returned HTTP ${resp.status}`);
+    }
+    const html = String(data?.html || '');
+    if (!isValidCharacterHtml(html)) throw new Error('the browser got a page without character data');
+    return html;
 }
 
 function isValidCharacterHtml(html) {
@@ -737,6 +785,7 @@ class JannyProvider extends ProviderBase {
             const slug = parts.slice(1).join('_') || 'character';
 
             let data;
+            let scrapeError = null;
 
             // If hitData already has definition fields (e.g., from preview modal fetch),
             // use it directly - no need to scrape the page a second time
@@ -752,16 +801,33 @@ class JannyProvider extends ProviderBase {
                     // may spend a clearance tab; the update check deliberately may not.
                     data = await fetchCharacterDetails(charId, slug, { allowClearance: true });
                 } catch (e) {
-                    console.warn('[JannyProvider] Page scrape failed, falling back to hit data:', e.message);
+                    scrapeError = e?.message || 'unknown error';
+                    console.warn('[JannyProvider] Page scrape failed:', scrapeError);
                 }
             }
 
-            // Fall back to raw MeiliSearch hit data if scrape failed (definitions will be empty)
-            if (!data?.character && hitData) {
-                console.warn('[JannyProvider] Using MeiliSearch hit as last resort; definitions will be incomplete');
-                data = { character: hitData, imageUrl: hitData.avatar ? `${JANNY_IMAGE_BASE}${hitData.avatar}` : null };
+            // No silent fallback to the bare MeiliSearch hit. That hit carries no personality /
+            // firstMessage, so importing it saved a card with only the portrait and empty fields.
+            // Fail loudly, with the steps that actually fix the block, and import nothing.
+            if (!data?.character) {
+                const why = scrapeError ? ` (${scrapeError})` : '';
+                throw new Error(
+                    'JannyAI blocked the character page, so the definition and greeting could not be read - nothing was imported. ' +
+                    'Install the cl-helper plugin (its hosted browser reads the page for you) or open jannyai.com in this browser once ' +
+                    `with the Character Library JanitorAI Bridge userscript installed and up to date, then retry the import.${why}`
+                );
             }
-            if (!data?.character) throw new Error('Could not fetch character data from JannyAI');
+
+            // A page can parse but still carry no definition (partial island / empty card). Treat
+            // that the same as a failed fetch rather than saving an empty card.
+            const bodyText = `${data.character.personality || ''}${data.character.firstMessage || ''}`.trim();
+            if (!bodyText) {
+                throw new Error(
+                    'JannyAI returned a page with no definition or greeting - nothing was imported. ' +
+                    'Open jannyai.com in this browser once and retry the import; if it keeps happening, ' +
+                    'this card may have an empty definition on JannyAI itself.'
+                );
+            }
 
             const char = data.character;
             const characterName = char.name || 'Unnamed';

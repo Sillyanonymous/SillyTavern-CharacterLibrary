@@ -1599,3 +1599,135 @@ html.cl-mobile .chats-empty i { font-size: 2.5rem; }
 html.cl-mobile .chats-empty h3 { font-size: var(--font-base); }
 html.cl-mobile .chats-empty p { font-size: var(--font-md); }
 html.cl-mobile .chats-view .chats-loading { padding: 40px; font-size: var(--font-base); }
+
+/* ========================================
+   Bulk selection (Chats view toolbar + checkboxes)
+   ======================================== */
+
+.chats-selection-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    margin-bottom: var(--space-md);
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-xl);
+}
+
+.chats-selection-bar.hidden {
+    display: none;
+}
+
+.chats-select-all {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: 0.88rem;
+    user-select: none;
+}
+
+.chats-select-all input {
+    accent-color: var(--accent);
+    width: 16px;
+    height: 16px;
+    cursor: pointer;
+}
+
+.chats-selected-count {
+    font-size: 0.82rem;
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.chats-selection-actions {
+    margin-left: auto;
+    display: flex;
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+}
+
+.chats-selection-actions .action-btn.hidden {
+    display: none;
+}
+
+/* Square select checkbox on chat cards, grouped rows and group headers */
+.chat-select-box,
+.chat-group-select {
+    position: relative;
+    flex-shrink: 0;
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    border: 1.5px solid var(--glass-border);
+    background: rgba(255, 255, 255, 0.04);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    user-select: none;
+}
+
+.chat-select-box:hover,
+.chat-group-select:hover {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.12);
+}
+
+.chat-select-box .chat-select-input,
+.chat-group-select .chat-select-input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+    pointer-events: none;
+}
+
+.chat-select-box i,
+.chat-group-select i {
+    font-size: 0.65rem;
+    color: #fff;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+    pointer-events: none;
+}
+
+.chat-select-box.checked,
+.chat-group-select.checked {
+    background: var(--accent);
+    border-color: var(--accent);
+}
+
+.chat-select-box.checked i,
+.chat-group-select.checked i {
+    opacity: 1;
+}
+
+.chat-select-box.indeterminate,
+.chat-group-select.indeterminate {
+    border-color: var(--accent);
+    background: rgba(var(--accent-rgb), 0.25);
+}
+
+.chat-select-box.indeterminate i,
+.chat-group-select.indeterminate i {
+    opacity: 0.55;
+    color: var(--accent);
+}
+
+.chat-card.is-selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.45) inset;
+}
+
+.chat-card.is-selected .chat-card-header {
+    background: rgba(var(--accent-rgb), 0.08);
+}
+
+.chat-group-item.is-selected {
+    background: rgba(var(--accent-rgb), 0.07);
+}

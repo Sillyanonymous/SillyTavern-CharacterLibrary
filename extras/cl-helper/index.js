@@ -3355,6 +3355,51 @@ function registerJanitoraiBrowserRoutes(router) {
         }
     });
 
+    // JannyAI card pages are Cloudflare-gated like janitorai.com, and their definition lives in
+    // the page HTML (Astro island props), so the hosted browser - which holds a real CF clearance
+    // - is the one transport that can read them without the companion userscript. Strict allowlist:
+    // only https://jannyai.com/characters/<uuid>[_slug] pages, GET only, body returned verbatim.
+    router.post('/jannyai-browser-fetch', async (req, res) => {
+        const raw = req.body?.url;
+        if (typeof raw !== 'string' || raw.length > 2048) {
+            return res.status(400).json({ ok: false, error: 'url must be a string' });
+        }
+        let target;
+        try {
+            target = new URL(raw);
+        } catch {
+            return res.status(400).json({ ok: false, error: 'Malformed url' });
+        }
+        if (target.protocol !== 'https:' || target.hostname !== 'jannyai.com'
+            || !/^\/characters\/[0-9a-f-]{36}(?:_[A-Za-z0-9_-]*)?\/?$/i.test(target.pathname)) {
+            return res.status(403).json({ ok: false, error: 'url must be a https://jannyai.com/characters/<uuid> page' });
+        }
+
+        try {
+            const endpoint = await resolveBrowserEndpoint(req);
+            const out = await withJanitoraiPage(endpoint, async (page) => {
+                // Warm the clearance on the site root first: a cold card-page hit can burn the
+                // navigation on the challenge and never re-render the island.
+                await page.goto('https://jannyai.com/', { timeout: CDP_NAV_TIMEOUT });
+                await waitForCloudflare(page);
+                await page.goto(target.href, { timeout: CDP_NAV_TIMEOUT });
+                await waitForCloudflare(page);
+                // The character island can hydrate a beat after the title settles; poll briefly.
+                let html = '';
+                for (let i = 0; i < 12; i++) {
+                    html = String(await page.evaluate('document.documentElement.outerHTML') || '');
+                    if (html.includes('CharacterButtons') || html.includes('astro-island')) break;
+                    await new Promise(r => setTimeout(r, 700));
+                }
+                return { html };
+            });
+            res.json({ ok: true, html: out.html || '' });
+        } catch (err) {
+            console.warn('[cl-helper] JannyAI browser fetch failed:', err.message);
+            res.status(502).json({ ok: false, error: err.message });
+        }
+    });
+
     // Recovers one character's definition. Public definitions come straight off the detail
     // response; withheld ones are reconstructed from the prompt JanitorAI itself builds when a
     // chat message is sent, captured off the wire. Account settings are snapshotted and put back.

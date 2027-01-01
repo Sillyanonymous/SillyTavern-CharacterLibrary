@@ -401,6 +401,17 @@ class JanitoraiProvider extends ProviderBase {
             const characterCard = buildV2FromJanitorai(detail, { definition, firstMessage, recovered });
             if (!characterCard?.data) throw new Error('Failed to build character card');
 
+            // Hidden definition that recovery could not reach: the import would still succeed but land
+            // with an empty description and greeting. Warn loudly instead of looking like a clean import.
+            const importedBody = `${characterCard.data.description || ''}${characterCard.data.first_mes || ''}`.trim();
+            if (!importedBody) {
+                api?.showToast?.(
+                    `"${characterCard.data.name}" has a hidden definition on JanitorAI and none of it could be recovered, so the imported card has no description or greeting. ` +
+                    'Set up the JanitorAI browser under Settings > Online > JanitorAI, then update the card to fill it in.',
+                    'warning', 9000
+                );
+            }
+
             characterCard.data.extensions.janitorai = {
                 ...(characterCard.data.extensions.janitorai || {}),
                 id: charId,

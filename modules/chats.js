@@ -36,6 +36,20 @@ let _modalChatsChar = null;
 // Last per-character chat list (with chat_metadata) so row actions can resolve the entry.
 let _modalChatsList = [];
 
+// --- Bulk selection state for the Chats view ---
+// Keyed so a character chat and a group chat with the same file name never collide.
+const _selectedChats = new Map();
+// Chats surviving the current search/filter/sort pipeline; "Select all" targets these.
+let _visibleChats = [];
+let _bulkDeleteRunning = false;
+let _lastToggledKey = null;
+
+function chatSelectionKey(chat) {
+    return chat.isGroup
+        ? `g:${chat.groupId}:${chat.file_name}`
+        : `c:${chat.charAvatar}:${chat.file_name}`;
+}
+
 // Pagination / lazy-load state
 const PAGE_SIZE = 50;
 let _renderedCount = 0;
@@ -375,8 +389,24 @@ function initChatsView() {
     CoreAPI.onElement('refreshChatsViewBtn', 'click', () => {
         clearChatCache();
         allChats = [];
+        _selectedChats.clear();
         loadAllChats(true);
     });
+
+    // --- Bulk chat selection toolbar ---
+    const selectAllInput = document.getElementById('chatsSelectAllInput');
+    if (selectAllInput) {
+        selectAllInput.addEventListener('change', () => setVisibleChatsSelected(selectAllInput.checked));
+    }
+    CoreAPI.onElement('chatsDeleteSelectedBtn', 'click', () => {
+        deleteChatsBulk([..._selectedChats.values()], { scope: 'selected' });
+    });
+    CoreAPI.onElement('chatsDeleteAllBtn', 'click', () => {
+        deleteChatsBulk(allChats.slice(), { scope: 'all' });
+    });
+    CoreAPI.onElement('chatsClearSelectionBtn', 'click', () => clearChatSelection());
+    // Per-character "delete all chats" in the modal Chats tab
+    CoreAPI.onElement('deleteAllCharChatsBtn', 'click', () => deleteAllChatsForCharacter());
 
     // Chat Preview Modal handlers
     CoreAPI.onElement('chatPreviewClose', 'click', () => CoreAPI.hideModal('chatPreviewModal'));
@@ -468,6 +498,13 @@ function initChatsView() {
             const chat = findChatByElement(card);
             if (!chat) return;
 
+            if (e.target.closest('.chat-select-box')) {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleChatSelection(chat, { shift: e.shiftKey });
+                return;
+            }
+
             const charNameEl = e.target.closest('.clickable-char-name');
             if (charNameEl && !chat.isGroup) {
                 e.stopPropagation();
@@ -495,6 +532,21 @@ function initChatsView() {
             // Group header collapse toggle
             const header = e.target.closest('.chat-group-header');
             if (header) {
+                // Header checkbox selects/deselects every chat under this character/group
+                if (e.target.closest('.chat-group-select')) {
+                    e.stopPropagation();
+                    const chatGroupEl = header.closest('.chat-group');
+                    const gid = chatGroupEl?.dataset.groupId;
+                    const avatar = chatGroupEl?.dataset.charAvatar;
+                    const entityChats = gid
+                        ? allChats.filter(c => c.isGroup && c.groupId === gid)
+                        : allChats.filter(c => !c.isGroup && c.charAvatar === avatar);
+                    const allSel = entityChats.length > 0 && entityChats.every(isChatSelected);
+                    for (const c of entityChats) setChatSelected(c, !allSel);
+                    _lastToggledKey = null;
+                    syncChatSelectionUI();
+                    return;
+                }
                 const charNameEl = e.target.closest('.clickable-char-name');
                 if (charNameEl) {
                     e.stopPropagation();
@@ -517,6 +569,13 @@ function initChatsView() {
             const chatGroup = item.closest('.chat-group');
             const chat = findChatByElement(item);
             if (!chat) return;
+
+            if (e.target.closest('.chat-select-box')) {
+                e.preventDefault();
+                e.stopPropagation();
+                toggleChatSelection(chat, { shift: e.shiftKey });
+                return;
+            }
 
             const actionBtn = e.target.closest('.chat-card-action, .chat-lore-btn');
             if (actionBtn) {
@@ -543,6 +602,251 @@ function findChatByElement(el) {
     }
     const charAvatar = el.dataset.charAvatar;
     return allChats.find(c => c.file_name === chatFile && c.charAvatar === charAvatar) || null;
+}
+
+// ========================================
+// BULK SELECTION HELPERS
+// ========================================
+
+function isChatSelected(chat) {
+    return _selectedChats.has(chatSelectionKey(chat));
+}
+
+function setChatSelected(chat, on) {
+    const key = chatSelectionKey(chat);
+    if (on) _selectedChats.set(key, chat);
+    else _selectedChats.delete(key);
+}
+
+function toggleChatSelection(chat, { shift = false } = {}) {
+    const key = chatSelectionKey(chat);
+    const turningOn = !_selectedChats.has(key);
+    // Shift-click selects/deselects the range between the last click and this one (visible order).
+    if (shift && _lastToggledKey && _visibleChats.length) {
+        const from = _visibleChats.findIndex(c => chatSelectionKey(c) === _lastToggledKey);
+        const to = _visibleChats.findIndex(c => chatSelectionKey(c) === key);
+        if (from !== -1 && to !== -1) {
+            const [lo, hi] = from <= to ? [from, to] : [to, from];
+            for (let i = lo; i <= hi; i++) setChatSelected(_visibleChats[i], turningOn);
+            _lastToggledKey = key;
+            syncChatSelectionUI();
+            return;
+        }
+    }
+    setChatSelected(chat, turningOn);
+    _lastToggledKey = key;
+    syncChatSelectionUI();
+}
+
+function clearChatSelection() {
+    _selectedChats.clear();
+    _lastToggledKey = null;
+    syncChatSelectionUI();
+}
+
+function pruneChatSelection() {
+    for (const [key, chat] of _selectedChats) {
+        if (!allChats.includes(chat)) _selectedChats.delete(key);
+    }
+}
+
+function setVisibleChatsSelected(on) {
+    for (const chat of _visibleChats) setChatSelected(chat, on);
+    _lastToggledKey = null;
+    syncChatSelectionUI();
+}
+
+/**
+ * Reflects selection state onto the toolbar, the per-card checkboxes and the group headers.
+ * Cheap enough to call after every toggle: it only touches existing DOM nodes.
+ */
+function syncChatSelectionUI() {
+    pruneChatSelection();
+
+    const bar = document.getElementById('chatsSelectionBar');
+    const countEl = document.getElementById('chatsSelectedCount');
+    const selectAllEl = document.getElementById('chatsSelectAllInput');
+    const selectAllLabel = document.getElementById('chatsSelectAllLabel');
+    const deleteSelBtn = document.getElementById('chatsDeleteSelectedBtn');
+    const deleteAllBtn = document.getElementById('chatsDeleteAllBtn');
+    const clearBtn = document.getElementById('chatsClearSelectionBtn');
+
+    const total = allChats.length;
+    const selected = _selectedChats.size;
+    const visible = _visibleChats.length;
+    const visibleSelected = _visibleChats.filter(isChatSelected).length;
+
+    if (bar) bar.classList.toggle('hidden', total === 0);
+
+    if (countEl) countEl.textContent = selected ? `${selected} selected` : '';
+
+    if (selectAllEl) {
+        selectAllEl.disabled = visible === 0 || _bulkDeleteRunning;
+        selectAllEl.checked = visible > 0 && visibleSelected === visible;
+        selectAllEl.indeterminate = visibleSelected > 0 && visibleSelected < visible;
+    }
+    if (selectAllLabel) {
+        selectAllLabel.textContent = visible > 0 && visible !== total
+            ? `Select all ${visible} shown`
+            : `Select all${total ? ` (${total})` : ''}`;
+    }
+
+    if (deleteSelBtn) {
+        deleteSelBtn.disabled = _bulkDeleteRunning || selected === 0;
+        const n = deleteSelBtn.querySelector('.bulk-count');
+        if (n) n.textContent = selected ? ` (${selected})` : '';
+    }
+    if (deleteAllBtn) {
+        deleteAllBtn.disabled = _bulkDeleteRunning || total === 0;
+        const n = deleteAllBtn.querySelector('.bulk-count');
+        if (n) n.textContent = total ? ` (${total})` : '';
+    }
+    if (clearBtn) clearBtn.classList.toggle('hidden', selected === 0);
+
+    // Per-card checkboxes (flat cards + grouped items + group headers).
+    document.querySelectorAll('#chatsView .chat-select-input[data-select-key]').forEach(input => {
+        const key = input.dataset.selectKey;
+        let checked;
+        let some = false;
+        if (key === '__group__') {
+            // Computed from live state, not render-time attributes, so it stays right after toggles.
+            const gid = input.dataset.groupId;
+            const avatar = input.dataset.charAvatar;
+            const chats = gid
+                ? allChats.filter(c => c.isGroup && c.groupId === gid)
+                : allChats.filter(c => !c.isGroup && c.charAvatar === avatar);
+            const sel = chats.filter(isChatSelected).length;
+            checked = chats.length > 0 && sel === chats.length;
+            some = sel > 0 && !checked;
+        } else {
+            checked = _selectedChats.has(key);
+        }
+        if (input.checked !== checked) input.checked = checked;
+        input.indeterminate = some;
+        input.closest('.chat-select-box, .chat-group-select')?.classList.toggle('checked', checked);
+        input.closest('.chat-select-box, .chat-group-select')?.classList.toggle('indeterminate', some);
+    });
+
+    document.querySelectorAll('#chatsView .chat-card.is-selected, #chatsView .chat-group-item.is-selected').forEach(el => {
+        const key = el.dataset.selectKey;
+        if (key) el.classList.toggle('is-selected', _selectedChats.has(key));
+    });
+}
+
+/**
+ * Deletes a batch of chats one request at a time (ST has no bulk endpoint) and
+ * reconciles the cache, the grid and any open preview with what actually went through.
+ */
+async function deleteChatsBulk(chats, { scope = 'selected' } = {}) {
+    if (_bulkDeleteRunning) return;
+    const targets = (chats || []).filter(Boolean);
+    if (!targets.length) return;
+
+    const noun = targets.length === 1 ? 'chat' : 'chats';
+    const openOne = targets.find(c => !c.isGroup && (c.character?.chat || '') === (c.file_name || '').replace('.jsonl', ''));
+    let msg = `Delete ${targets.length} ${noun}?\n\nThis cannot be undone!`;
+    if (scope === 'all') msg = `Delete ALL ${targets.length} ${noun} in your library?\n\nThis cannot be undone!`;
+    if (openOne) msg += `\n\nOne of these is open in SillyTavern right now (${openOne.file_name}).`;
+    if (!confirm(msg)) return;
+
+    _bulkDeleteRunning = true;
+    syncChatSelectionUI();
+    CoreAPI.showToast(`Deleting ${targets.length} ${noun}...`, 'info');
+
+    let deleted = 0;
+    const failed = [];
+    try {
+        for (const chat of targets) {
+            try {
+                let response;
+                if (chat.isGroup) {
+                    response = await CoreAPI.apiRequest(ENDPOINTS.CHATS_GROUP_DELETE, 'POST', {
+                        id: chat.file_name.replace('.jsonl', ''),
+                    });
+                } else {
+                    response = await CoreAPI.apiRequest(ENDPOINTS.CHATS_DELETE, 'POST', {
+                        chatfile: chat.file_name,
+                        avatar_url: chat.character.avatar,
+                    });
+                }
+                if (!response.ok) { failed.push(chat.file_name); continue; }
+
+                deleted++;
+                _selectedChats.delete(chatSelectionKey(chat));
+                const idx = chat.isGroup
+                    ? allChats.findIndex(c => c.file_name === chat.file_name && c.isGroup && c.groupId === chat.groupId)
+                    : allChats.findIndex(c => c.file_name === chat.file_name && c.charAvatar === chat.charAvatar);
+                if (idx !== -1) allChats.splice(idx, 1);
+                if (currentPreviewChat === chat) {
+                    document.getElementById('chatPreviewModal')?.classList.add('hidden');
+                    currentPreviewChat = null;
+                }
+            } catch (e) {
+                console.warn('[Chats] Bulk delete failed for', chat.file_name, e);
+                failed.push(chat.file_name);
+            }
+        }
+    } finally {
+        _bulkDeleteRunning = false;
+    }
+
+    saveChatCache(allChats);
+    renderChats();
+    // Keep the per-character Chats tab honest if it is open for one of the characters.
+    if (_modalChatsChar && document.getElementById('chatsList')) {
+        fetchCharacterChats(_modalChatsChar);
+    }
+
+    if (failed.length === 0) {
+        CoreAPI.showToast(`${deleted} ${deleted === 1 ? 'chat' : 'chats'} deleted`, 'success');
+    } else {
+        CoreAPI.showToast(`Deleted ${deleted}, failed ${failed.length}: ${failed.slice(0, 3).join(', ')}${failed.length > 3 ? '...' : ''}`, 'error', 7000);
+    }
+}
+
+/**
+ * Deletes every chat belonging to one character (modal Chats tab). Uses the
+ * already-fetched modal list, then refreshes the modal tab and any loaded chats view.
+ */
+async function deleteAllChatsForCharacter() {
+    const char = _modalChatsChar;
+    if (!char) return;
+    const chats = Array.isArray(_modalChatsList) ? _modalChatsList.slice() : [];
+    if (!chats.length) { CoreAPI.showToast('No chats to delete', 'info'); return; }
+    const noun = chats.length === 1 ? 'chat' : 'chats';
+    const openHere = chats.some(c => c.file_name === `${char.chat || ''}.jsonl` && char.chat);
+    if (!confirm(`Delete ALL ${chats.length} ${noun} for "${char.name || 'this character'}"?\n\nThis cannot be undone!${openHere ? '\n\nOne of these is open in SillyTavern right now.' : ''}`)) return;
+
+    CoreAPI.showToast(`Deleting ${chats.length} ${noun}...`, 'info');
+    let deleted = 0;
+    const failed = [];
+    for (const chat of chats) {
+        try {
+            const response = await CoreAPI.apiRequest(ENDPOINTS.CHATS_DELETE, 'POST', {
+                chatfile: chat.file_name,
+                avatar_url: char.avatar,
+            });
+            if (!response.ok) { failed.push(chat.file_name); continue; }
+            deleted++;
+            // Mirror into the all-chats list if it is loaded so the Chats view stays consistent.
+            const idx = allChats.findIndex(c => !c.isGroup && c.file_name === chat.file_name && c.charAvatar === char.avatar);
+            if (idx !== -1) {
+                _selectedChats.delete(chatSelectionKey(allChats[idx]));
+                allChats.splice(idx, 1);
+            }
+        } catch (e) {
+            console.warn('[Chats] Delete-all failed for', chat.file_name, e);
+            failed.push(chat.file_name);
+        }
+    }
+
+    if (allChats.length) { saveChatCache(allChats); renderChats(); }
+    fetchCharacterChats(char);
+    if (failed.length === 0) {
+        CoreAPI.showToast(`${deleted} ${deleted === 1 ? 'chat' : 'chats'} deleted`, 'success');
+    } else {
+        CoreAPI.showToast(`Deleted ${deleted}, failed ${failed.length}`, 'error', 6000);
+    }
 }
 
 // ========================================
@@ -854,12 +1158,14 @@ function renderChats() {
     }
 
     filteredChats = sortChats(filteredChats);
+    _visibleChats = filteredChats;
 
     if (currentGrouping === 'flat') {
         renderFlatChats(filteredChats);
     } else {
         renderGroupedChats(filteredChats);
     }
+    syncChatSelectionUI();
 }
 
 function sortChats(chats) {
@@ -1003,9 +1309,21 @@ function renderGroupedChats(chats) {
             groupDataAttr = `data-char-avatar="${CoreAPI.escapeHtml(char.avatar)}"`;
         }
 
+        const entityChats = entity.chats;
+        const entityKeys = entityChats.map(chatSelectionKey);
+        const allSelected = entityKeys.length > 0 && entityKeys.every(k => _selectedChats.has(k));
+        const someSelected = !allSelected && entityKeys.some(k => _selectedChats.has(k));
+        const groupSelectAttrs = entity.isGroup
+            ? `data-group-id="${CoreAPI.escapeHtml(entity.group.id)}"`
+            : `data-char-avatar="${CoreAPI.escapeHtml(entity.character.avatar)}"`;
+
         return `
             <div class="chat-group" ${groupDataAttr}>
                 <div class="chat-group-header">
+                    <label class="chat-group-select${allSelected ? ' checked' : ''}" title="Select all chats of this character" aria-label="Select all chats in this group">
+                        <input type="checkbox" class="chat-select-input" data-select-key="__group__" data-group-all="${allSelected ? 1 : 0}" data-group-some="${someSelected ? 1 : 0}" ${groupSelectAttrs}${allSelected ? ' checked' : ''} tabindex="-1" aria-hidden="true">
+                        <i class="fa-solid fa-check"></i>
+                    </label>
                     ${avatarHtml}
                     <div class="chat-group-info">
                         ${nameHtml}
@@ -1043,6 +1361,7 @@ function appendFlatPage(container) {
     }
     container.appendChild(fragment);
     _renderedCount = end;
+    syncChatSelectionUI();
 }
 
 function setupSentinelObserver(container, mode) {
@@ -1286,6 +1605,8 @@ function createChatCard(chat) {
     const lastDate = chat.last_mes ? new Date(chat.last_mes).toLocaleDateString() : 'Unknown';
     const messageCount = chat.chat_items || chat.mes_count || chat.message_count || 0;
     const needsPreview = chat.preview === null || (!chat.models && !chat.modelsResolved);
+    const selectKey = chatSelectionKey(chat);
+    const selected = isChatSelected(chat);
 
     let previewHtml;
     if (chat.preview === null) {
@@ -1317,8 +1638,12 @@ function createChatCard(chat) {
     const groupBadge = chat.isGroup ? '<span class="chat-group-badge"><i class="fa-solid fa-users"></i> Group</span>' : '';
 
     return `
-        <div class="chat-card ${isActive ? 'active' : ''} ${chat.isGroup ? 'group-chat' : ''}" ${chatDataAttrs(chat)}${needsPreview ? ' data-needs-preview="1"' : ''}>
+        <div class="chat-card ${isActive ? 'active' : ''} ${chat.isGroup ? 'group-chat' : ''}${selected ? ' is-selected' : ''}" ${chatDataAttrs(chat)} data-select-key="${CoreAPI.escapeHtml(selectKey)}"${needsPreview ? ' data-needs-preview="1"' : ''}>
             <div class="chat-card-header">
+                <label class="chat-select-box${selected ? ' checked' : ''}" title="Select chat (Shift-click selects a range)" aria-label="Select chat">
+                    <input type="checkbox" class="chat-select-input" data-select-key="${CoreAPI.escapeHtml(selectKey)}"${selected ? ' checked' : ''} tabindex="-1" aria-hidden="true">
+                    <i class="fa-solid fa-check"></i>
+                </label>
                 ${avatarHtml}
                 <div class="chat-card-char-info">
                     <div class="chat-card-char-name ${nameAttrs}"><span class="chat-card-char-name-text">${CoreAPI.escapeHtml(displayName)}</span>${groupBadge}</div>
@@ -1353,6 +1678,8 @@ function createGroupedChatItem(chat) {
     const lastDate = chat.last_mes ? new Date(chat.last_mes).toLocaleDateString() : 'Unknown';
     const messageCount = chat.chat_items || chat.mes_count || chat.message_count || 0;
     const needsPreview = chat.preview === null || (!chat.models && !chat.modelsResolved);
+    const selectKey = chatSelectionKey(chat);
+    const selected = isChatSelected(chat);
 
     let previewText;
     if (chat.preview === null) {
@@ -1364,7 +1691,11 @@ function createGroupedChatItem(chat) {
     }
 
     return `
-        <div class="chat-group-item" ${chatDataAttrs(chat)}${needsPreview ? ' data-needs-preview="1"' : ''}>
+        <div class="chat-group-item${selected ? ' is-selected' : ''}" ${chatDataAttrs(chat)} data-select-key="${CoreAPI.escapeHtml(selectKey)}"${needsPreview ? ' data-needs-preview="1"' : ''}>
+            <label class="chat-select-box${selected ? ' checked' : ''}" title="Select chat (Shift-click selects a range)" aria-label="Select chat">
+                <input type="checkbox" class="chat-select-input" data-select-key="${CoreAPI.escapeHtml(selectKey)}"${selected ? ' checked' : ''} tabindex="-1" aria-hidden="true">
+                <i class="fa-solid fa-check"></i>
+            </label>
             <div class="chat-group-item-icon"><i class="fa-solid fa-message"></i></div>
             <div class="chat-group-item-info">
                 <div class="chat-group-item-name">${CoreAPI.escapeHtml(chatName)}</div>

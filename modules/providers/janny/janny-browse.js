@@ -497,6 +497,9 @@ function openPreviewModal(hit) {
         importBtn.classList.remove('secondary', 'warning');
     }
     importBtn.disabled = false;
+    // A previous card may have left an "unavailable" lock snapshot behind; this card starts fresh.
+    delete importBtn.dataset.unavailableSnapshot;
+    importBtn.removeAttribute('title');
 
     modal.classList.remove('hidden');
     const charBody = modal.querySelector('.browse-char-body');
@@ -505,6 +508,36 @@ function openPreviewModal(hit) {
     // Fetch full details in background - store promise so Import can await it
     const fetchToken = ++jannyDetailFetchToken;
     jannyDetailFetchPromise = fetchAndPopulateDetails(hit, fetchToken);
+}
+
+/**
+ * Locks/unlocks the Import button while the definition is missing.
+ * The button is the only way to reach the provider's import, and importing without a
+ * definition used to save a portrait-only card; keep the click from starting at all
+ * until the definition has actually arrived.
+ */
+function setJannyImportAvailability(available, reason = '') {
+    const btn = document.getElementById('jannyImportBtn');
+    if (!btn) return;
+    if (available) {
+        btn.disabled = false;
+        btn.removeAttribute('title');
+        if (btn.dataset.unavailableSnapshot) {
+            try {
+                const snap = JSON.parse(btn.dataset.unavailableSnapshot);
+                btn.innerHTML = snap.html;
+                btn.className = snap.className;
+            } catch { /* snapshot unreadable: leave the label as-is */ }
+            delete btn.dataset.unavailableSnapshot;
+        }
+        return;
+    }
+    if (!btn.dataset.unavailableSnapshot) {
+        btn.dataset.unavailableSnapshot = JSON.stringify({ html: btn.innerHTML, className: btn.className });
+    }
+    btn.disabled = true;
+    btn.title = reason || 'Definition unavailable';
+    btn.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Definition unavailable';
 }
 
 async function fetchAndPopulateDetails(hit, token) {
@@ -533,8 +566,15 @@ async function fetchAndPopulateDetails(hit, token) {
             if (descSection && descEl) {
                 descSection.style.display = 'block';
                 descEl.innerHTML = isJanitorBridgeAvailable()
-                    ? '<em style="color: var(--text-secondary, #888)">JannyAI\'s Cloudflare wall blocked the definition fetch. Your Cloudflare pass may have expired: open jannyai.com in this browser, let it load, then reopen this preview. Importing now would save a card with no definition or greeting.</em>'
-                    : '<em style="color: var(--text-secondary, #888)">JannyAI now Cloudflare-gates card definitions. Install or update the companion userscript (extras/cl-janitor-bridge.user.js) for reliable access. Importing without it would save a card with no definition or greeting.</em>';
+                    ? '<em style="color: var(--text-secondary, #888)">JannyAI\'s Cloudflare wall blocked the definition fetch. Your Cloudflare pass may have expired: open jannyai.com in this browser, let it load, then reopen this preview. Import stays disabled until the definition loads.</em>'
+                    : '<em style="color: var(--text-secondary, #888)">JannyAI now Cloudflare-gates card definitions. Install the cl-helper plugin (its hosted browser gets through) or update the companion userscript (extras/cl-janitor-bridge.user.js), then reopen this preview. Import stays disabled until the definition loads.</em>';
+            }
+            // Import stays blocked until the definition actually arrives: the provider now
+            // refuses empty imports too, so letting the click through would only error out.
+            if (token === jannyDetailFetchToken) {
+                setJannyImportAvailability(false, isJanitorBridgeAvailable()
+                    ? 'Cloudflare pass may have expired - open jannyai.com in this browser, then reopen this card'
+                    : 'Install the cl-helper plugin or the companion userscript (extras/cl-janitor-bridge.user.js) to read definitions');
             }
             return;
         }
@@ -598,11 +638,17 @@ async function fetchAndPopulateDetails(hit, token) {
         } else if (examplesSection) {
             examplesSection.style.display = 'none';
         }
+
+        // Definition arrived: if the modal is still on this card, unlock Import again.
+        if (token === jannyDetailFetchToken) {
+            setJannyImportAvailability(!!(personality || firstMessage), 'This card has no definition or greeting to import');
+        }
     } catch (err) {
         debugLog('[JannyBrowse] Detail fetch error:', err);
         if (token === jannyDetailFetchToken) {
             const descEl = document.getElementById('jannyCharDescription');
-            if (descEl) descEl.innerHTML = '<em style="color: var(--text-secondary, #888)">Could not load character definition. Importing now would save a card with no definition or greeting; retry before importing.</em>';
+            if (descEl) descEl.innerHTML = '<em style="color: var(--text-secondary, #888)">Could not load character definition. Import is disabled until it loads; retry before importing.</em>';
+            setJannyImportAvailability(false, 'Could not load the definition - retry before importing');
         }
     }
 }

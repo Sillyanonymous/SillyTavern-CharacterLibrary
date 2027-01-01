@@ -14,7 +14,7 @@ import CoreAPI from './core-api.js';
 // CSS LOADER
 // ========================================
 
-const MODULE_CSS_VERSION = 82;
+const MODULE_CSS_VERSION = 83;
 
 function loadModuleCSS(path) {
     return new Promise((resolve) => {
@@ -276,6 +276,17 @@ async function initModuleSystem() {
         window.closeNotesPreview = creatorModule.closeNotesPreview;
     } catch (err) {
         console.warn('[ModuleLoader] Could not load character-creator module:', err);
+    }
+
+    try {
+        loadModuleCSS('./card-improver.css');
+        const improverModule = await import('./card-improver.js');
+        ModuleLoader.register('card-improver', improverModule.default);
+        improverModule.init?.();
+
+        window.openCardImprover = improverModule.openImprover;
+    } catch (err) {
+        console.warn('[ModuleLoader] Could not load card-improver module:', err);
     }
 
     try {

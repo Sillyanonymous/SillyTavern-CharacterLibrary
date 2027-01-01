@@ -14020,6 +14020,50 @@ function refreshModalDisplay() {
     renderSidebarTags(getTags(char), !isEditLocked);
 }
 
+/**
+ * The AI Card Improver writes straight to the card via applyCardFieldUpdates. Mirror those
+ * values into the Edit tab (and the diff baseline for just those keys) so the form does not
+ * show or re-save stale text. Other unsaved user edits keep their existing diff state.
+ */
+function syncEditFieldsAfterAi(updates) {
+    if (!activeChar || !updates || typeof updates !== 'object') return;
+
+    const fieldToInput = {
+        description: 'editDescription',
+        personality: 'editPersonality',
+        scenario: 'editScenario',
+        first_mes: 'editFirstMes',
+        mes_example: 'editMesExample',
+        system_prompt: 'editSystemPrompt',
+        post_history_instructions: 'editPostHistoryInstructions',
+        creator_notes: 'editCreatorNotes',
+    };
+
+    let touched = false;
+    for (const [key, elId] of Object.entries(fieldToInput)) {
+        if (!(key in updates)) continue;
+        const value = typeof updates[key] === 'string' ? updates[key] : '';
+        const el = document.getElementById(elId);
+        if (el) {
+            el.value = value;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        if (originalValues && typeof originalValues === 'object' && key in originalValues) originalValues[key] = value;
+        touched = true;
+    }
+
+    if (Array.isArray(updates.alternate_greetings)) {
+        populateAltGreetingsEditor(updates.alternate_greetings);
+        if (originalValues && 'alternate_greetings' in originalValues) {
+            originalValues.alternate_greetings = getAltGreetingsFromEditor();
+        }
+        touched = true;
+    }
+
+    if (touched) refreshModalDisplay();
+}
+window.syncEditFieldsAfterAi = syncEditFieldsAfterAi;
+
 // Legacy saveCharacter now shows confirmation
 async function saveCharacter() {
     showSaveConfirmation();

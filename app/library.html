@@ -332,6 +332,24 @@
 
             <!-- Chats View (hidden by default) -->
             <div id="chatsView" class="chats-view hidden">
+                <div id="chatsSelectionBar" class="chats-selection-bar hidden">
+                    <label class="chats-select-all">
+                        <input type="checkbox" id="chatsSelectAllInput">
+                        <span id="chatsSelectAllLabel">Select all</span>
+                    </label>
+                    <span id="chatsSelectedCount" class="chats-selected-count"></span>
+                    <div class="chats-selection-actions">
+                        <button id="chatsClearSelectionBtn" class="action-btn secondary small hidden" title="Clear selection">
+                            <i class="fa-solid fa-xmark"></i> Clear
+                        </button>
+                        <button id="chatsDeleteSelectedBtn" class="action-btn danger small" disabled title="Delete the selected chats">
+                            <i class="fa-solid fa-trash"></i> Delete selected<span class="bulk-count"></span>
+                        </button>
+                        <button id="chatsDeleteAllBtn" class="action-btn danger small" disabled title="Delete every chat in the library">
+                            <i class="fa-solid fa-trash-can"></i> Delete all chats<span class="bulk-count"></span>
+                        </button>
+                    </div>
+                </div>
                 <div id="chatsGrid" class="chats-grid">
                     <!-- Chat cards will be injected here -->
                 </div>
@@ -536,6 +554,9 @@
                                 <span>Fields are locked. Click unlock to edit.</span>
                             </div>
                             <div class="lock-header-actions">
+                                <button type="button" id="improveCardBtn" class="action-btn secondary small" title="Polish the card, clean up text and write new greetings with AI (uses a SillyTavern connection profile)">
+                                    <i class="fa-solid fa-wand-magic-sparkles"></i> <span class="btn-label">Improve with AI</span>
+                                </button>
                                 <button type="button" id="toggleEditLockBtn" class="action-btn secondary small">
                                     <i class="fa-solid fa-lock-open"></i> <span class="btn-label">Unlock Editing</span>
                                 </button>
@@ -724,6 +745,7 @@
                             <div class="chats-actions">
                                 <button id="newChatBtn" class="action-btn secondary small"><i class="fa-solid fa-plus"></i> New Chat</button>
                                 <button id="refreshChatsBtn" class="action-btn secondary small"><i class="fa-solid fa-refresh"></i></button>
+                                <button id="deleteAllCharChatsBtn" class="action-btn danger small" title="Delete every chat for this character"><i class="fa-solid fa-trash-can"></i> Delete All</button>
                             </div>
                         </div>
                         <div class="chats-list" id="chatsList">
