@@ -14,6 +14,7 @@ import {
     fetchAiccCardDetail,
     fetchAiccPngFromUrl,
     buildAiccCharacterCard,
+    loadAiccCard,
     aiccMetadataCache,
 } from './aicc-api.js';
 
@@ -237,18 +238,9 @@ class AiccProvider extends ProviderBase {
         try {
             const id = aiccIdFromFullPath(fullPath);
             if (!id) throw new Error('Invalid card id');
-            const detail = await fetchAiccCardDetail(id);
-            if (!detail) throw new Error('Could not fetch card metadata');
-
-            const pngUrl = aiccPngUrl(detail);
-            if (!pngUrl) throw new Error('No card file available on AICharacterCards');
-            const pngBuffer = await fetchAiccPngFromUrl(pngUrl);
-            if (!pngBuffer) throw new Error('Could not download the card PNG');
-
-            const characterCard = buildAiccCharacterCard(detail, pngBuffer);
-            if (!characterCard || !characterCard.data?.name) {
-                throw new Error('The downloaded PNG has no embedded character card data');
-            }
+            // loadAiccCard caches the downloaded + parsed PNG, so a card opened in the preview
+            // modal is not downloaded a second time here.
+            const { card: characterCard, buffer: pngBuffer, detail } = await loadAiccCard(id);
             const characterName = characterCard.data.name;
 
             assignGalleryId(characterCard, options, api);

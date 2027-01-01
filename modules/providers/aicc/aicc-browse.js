@@ -8,10 +8,11 @@ import {
     aiccCardPageUrl,
     fetchAiccCards,
     fetchAiccCardDetail,
+    loadAiccCard,
 } from './aicc-api.js';
 
 /* eslint-disable no-unused-vars */
-const { showToast, escapeHtml, safePurify, renderLoadingState, debugLog, hideModal } = CoreAPI;
+const { showToast, escapeHtml, safePurify, formatRichText, renderLoadingState, debugLog, hideModal } = CoreAPI;
 /* eslint-enable no-unused-vars */
 
 const PURIFY_CONFIG = {
@@ -214,11 +215,80 @@ class AiccBrowseView extends BrowseView {
                     </div>
                 </div>
                 <div class="browse-char-tags" id="aiccCharTags"></div>
+
+                <!-- Site description (rich text from the AICharacterCards card page) -->
                 <div class="browse-char-section">
-                    <h3 class="browse-section-title" data-section="aiccCharDescription" data-label="Description" data-icon="fa-solid fa-scroll" title="Click to expand">
-                        <i class="fa-solid fa-scroll"></i> Description
+                    <h3 class="browse-section-title" data-section="aiccCharAbout" data-label="About this card" data-icon="fa-solid fa-circle-info" title="Click to expand">
+                        <i class="fa-solid fa-circle-info"></i> About this card
                     </h3>
-                    <div id="aiccCharDescription" class="scrolling-text">Loading...</div>
+                    <div id="aiccCharAbout" class="scrolling-text">Loading...</div>
+                </div>
+
+                <div class="aicc-card-loading" id="aiccCardLoadingNote"><i class="fa-solid fa-spinner fa-spin"></i> Loading card definition…</div>
+
+                <!-- Card fields, read from the character data embedded in the card PNG -->
+                <div class="browse-char-section aicc-card-field" id="aiccCharDefSection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="aiccCharDef" data-label="Character Definition" data-icon="fa-solid fa-scroll" title="Click to expand">
+                        <i class="fa-solid fa-scroll"></i> Character Definition
+                    </h3>
+                    <div id="aiccCharDef" class="scrolling-text"></div>
+                </div>
+
+                <div class="browse-char-section aicc-card-field" id="aiccCharPersonalitySection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="aiccCharPersonality" data-label="Personality" data-icon="fa-solid fa-brain" title="Click to expand">
+                        <i class="fa-solid fa-brain"></i> Personality
+                    </h3>
+                    <div id="aiccCharPersonality" class="scrolling-text"></div>
+                </div>
+
+                <div class="browse-char-section aicc-card-field" id="aiccCharScenarioSection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="aiccCharScenario" data-label="Scenario" data-icon="fa-solid fa-theater-masks" title="Click to expand">
+                        <i class="fa-solid fa-theater-masks"></i> Scenario
+                    </h3>
+                    <div id="aiccCharScenario" class="scrolling-text"></div>
+                </div>
+
+                <div class="browse-char-section aicc-card-field" id="aiccCharFirstMsgSection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="aiccCharFirstMsg" data-label="First Message" data-icon="fa-solid fa-message" title="Click to expand">
+                        <i class="fa-solid fa-message"></i> First Message
+                    </h3>
+                    <div id="aiccCharFirstMsg" class="scrolling-text first-message-preview"></div>
+                </div>
+
+                <div class="browse-char-section browse-section-collapsed aicc-card-field" id="aiccCharExamplesSection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="aiccCharExamples" data-label="Example Dialogs" data-icon="fa-solid fa-comments" title="Click to expand">
+                        <i class="fa-solid fa-comments"></i> Example Dialogs
+                    </h3>
+                    <div id="aiccCharExamples" class="scrolling-text"></div>
+                </div>
+
+                <div class="browse-char-section browse-section-collapsed aicc-card-field" id="aiccCharSystemPromptSection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="aiccCharSystemPrompt" data-label="System Prompt" data-icon="fa-solid fa-gear" title="Click to expand">
+                        <i class="fa-solid fa-gear"></i> System Prompt
+                    </h3>
+                    <div id="aiccCharSystemPrompt" class="scrolling-text"></div>
+                </div>
+
+                <div class="browse-char-section browse-section-collapsed aicc-card-field" id="aiccCharPostHistorySection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="aiccCharPostHistory" data-label="Post-History Instructions" data-icon="fa-solid fa-flag-checkered" title="Click to expand">
+                        <i class="fa-solid fa-flag-checkered"></i> Post-History Instructions
+                    </h3>
+                    <div id="aiccCharPostHistory" class="scrolling-text"></div>
+                </div>
+
+                <div class="browse-char-section aicc-card-field" id="aiccCharAltGreetingsSection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="browseAltGreetings" data-label="Alternate Greetings" data-icon="fa-solid fa-comments" title="Click to expand">
+                        <i class="fa-solid fa-comments"></i> Alternate Greetings
+                        <span class="browse-section-count" id="aiccCharAltGreetingsCount"></span>
+                    </h3>
+                    <div id="aiccCharAltGreetings" class="browse-alt-greetings-list"></div>
+                </div>
+
+                <div class="browse-char-section browse-section-collapsed aicc-card-field" id="aiccCharNotesSection" style="display: none;">
+                    <h3 class="browse-section-title" data-section="aiccCharNotes" data-label="Creator's Notes" data-icon="fa-solid fa-feather-pointed" title="Click to expand">
+                        <i class="fa-solid fa-feather-pointed"></i> Creator's Notes
+                    </h3>
+                    <div id="aiccCharNotes" class="scrolling-text"></div>
                 </div>
             </div>
         </div>
@@ -503,6 +573,100 @@ function wireAiccModalOnce() {
 // PREVIEW
 // ========================================
 
+// Field map: [section id, content id, card data key]
+const AICC_CARD_FIELDS = [
+    ['aiccCharDefSection', 'aiccCharDef', 'description'],
+    ['aiccCharPersonalitySection', 'aiccCharPersonality', 'personality'],
+    ['aiccCharScenarioSection', 'aiccCharScenario', 'scenario'],
+    ['aiccCharFirstMsgSection', 'aiccCharFirstMsg', 'first_mes'],
+    ['aiccCharExamplesSection', 'aiccCharExamples', 'mes_example'],
+    ['aiccCharSystemPromptSection', 'aiccCharSystemPrompt', 'system_prompt'],
+    ['aiccCharPostHistorySection', 'aiccCharPostHistory', 'post_history_instructions'],
+    ['aiccCharNotesSection', 'aiccCharNotes', 'creator_notes'],
+];
+
+function resetAiccCardFields() {
+    for (const [secId, elId] of AICC_CARD_FIELDS) {
+        const sec = document.getElementById(secId);
+        const el = document.getElementById(elId);
+        if (sec) sec.style.display = 'none';
+        if (el) { el.innerHTML = ''; delete el.dataset.fullContent; }
+    }
+    const altSec = document.getElementById('aiccCharAltGreetingsSection');
+    if (altSec) altSec.style.display = 'none';
+    const altEl = document.getElementById('aiccCharAltGreetings');
+    if (altEl) altEl.innerHTML = '';
+    const altCount = document.getElementById('aiccCharAltGreetingsCount');
+    if (altCount) altCount.textContent = '';
+    window.currentBrowseAltGreetings = [];
+}
+
+function aiccRichHtml(value, cName) {
+    const text = String(value ?? '');
+    if (formatRichText) return formatRichText(text, cName, true);
+    return escapeHtml(text).replace(/\n/g, '<br>');
+}
+
+function renderAiccCardField(secId, elId, value, cName) {
+    const sec = document.getElementById(secId);
+    const el = document.getElementById(elId);
+    if (!sec || !el) return;
+    const text = String(value ?? '').trim();
+    if (!text) return;
+    sec.style.display = '';
+    const rich = aiccRichHtml(text, cName);
+    el.innerHTML = safePurify ? safePurify(rich, PURIFY_CONFIG) : rich;
+    el.dataset.fullContent = text;
+}
+
+function renderAiccAltGreetings(alts, cName) {
+    const sec = document.getElementById('aiccCharAltGreetingsSection');
+    const el = document.getElementById('aiccCharAltGreetings');
+    const countEl = document.getElementById('aiccCharAltGreetingsCount');
+    if (!sec || !el) return;
+    window.currentBrowseAltGreetings = Array.isArray(alts) ? alts : [];
+    if (!Array.isArray(alts) || alts.length === 0) { sec.style.display = 'none'; return; }
+    sec.style.display = '';
+    if (countEl) countEl.textContent = `(${alts.length})`;
+    const buildPreview = (text) => {
+        const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
+        if (!cleaned) return 'No content';
+        return cleaned.length > 90 ? `${cleaned.slice(0, 87)}\u2026` : cleaned;
+    };
+    el.innerHTML = alts.map((g, i) => `
+        <details class="browse-alt-greeting" data-greeting-idx="${i}">
+            <summary>
+                <span class="browse-alt-greeting-index">#${i + 1}</span>
+                <span class="browse-alt-greeting-preview">${escapeHtml(buildPreview(g))}</span>
+                <span class="browse-alt-greeting-chevron"><i class="fa-solid fa-chevron-down"></i></span>
+            </summary>
+            <div class="browse-alt-greeting-body"></div>
+        </details>`).join('');
+    el.querySelectorAll('details.browse-alt-greeting').forEach(details => {
+        details.addEventListener('toggle', function onToggle() {
+            if (!details.open) return;
+            const body = details.querySelector('.browse-alt-greeting-body');
+            if (body && !body.dataset.rendered) {
+                const idx = parseInt(details.dataset.greetingIdx, 10);
+                if (alts[idx] != null) {
+                    const rich = aiccRichHtml(alts[idx], cName);
+                    body.innerHTML = safePurify ? safePurify(rich, PURIFY_CONFIG) : rich;
+                }
+                body.dataset.rendered = '1';
+            }
+        }, { once: true });
+    });
+}
+
+function fillAiccCardPreview(card, charName) {
+    const data = card?.data || {};
+    const cName = charName || data.name || '';
+    for (const [secId, elId, key] of AICC_CARD_FIELDS) {
+        renderAiccCardField(secId, elId, data[key], cName);
+    }
+    renderAiccAltGreetings(data.alternate_greetings || [], cName);
+}
+
 function openAiccPreview(char) {
     selectedChar = char;
     const modal = document.getElementById('aiccCharModal');
@@ -523,13 +687,19 @@ function openAiccPreview(char) {
     const openLink = document.getElementById('aiccOpenInBrowserBtn');
     if (openLink) openLink.href = aiccCardPageUrl(char.id);
 
-    const descEl = document.getElementById('aiccCharDescription');
-    if (descEl) {
+    // Site description area: show the excerpt while the rich page text arrives
+    const aboutEl = document.getElementById('aiccCharAbout');
+    if (aboutEl) {
         const excerpt = char.description || '';
-        descEl.innerHTML = excerpt
-            ? `<p>${escapeHtml(String(excerpt))}</p><p><i class="fa-solid fa-spinner fa-spin"></i> Loading full description…</p>`
-            : '<p><i class="fa-solid fa-spinner fa-spin"></i> Loading description…</p>';
+        aboutEl.innerHTML = excerpt
+            ? `<p>${escapeHtml(String(excerpt))}</p><p><i class="fa-solid fa-spinner fa-spin"></i> Loading…</p>`
+            : '<p><i class="fa-solid fa-spinner fa-spin"></i> Loading…</p>';
     }
+
+    // Card fields (from the embedded card data) start empty with a loading note
+    resetAiccCardFields();
+    const loadingNote = document.getElementById('aiccCardLoadingNote');
+    if (loadingNote) loadingNote.style.display = '';
 
     const importBtn = document.getElementById('aiccDownloadBtn');
     if (importBtn) {
@@ -539,10 +709,12 @@ function openAiccPreview(char) {
 
     modal.classList.remove('hidden');
 
-    // Fetch full detail (rich description + fresh stats) lazily
+    const stillOn = () => selectedChar?.id === char.id;
+
+    // 1) Site metadata: rich description, fresh stats, tags
     fetchAiccCardDetail(char.id).then(detail => {
-        if (!detail || selectedChar?.id !== char.id) return;
-        const el = document.getElementById('aiccCharDescription');
+        if (!detail || !stillOn()) return;
+        const el = document.getElementById('aiccCharAbout');
         if (el) {
             const html = String(detail.description || '').trim();
             if (html) {
@@ -561,9 +733,22 @@ function openAiccPreview(char) {
                 .map(t => `<span class="browse-card-tag" title="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('');
         }
     }).catch(err => {
-        if (selectedChar?.id !== char.id) return;
-        const el = document.getElementById('aiccCharDescription');
+        if (!stillOn()) return;
+        const el = document.getElementById('aiccCharAbout');
         if (el && !el.textContent.trim()) el.textContent = `Could not load description: ${err.message}`;
+    });
+
+    // 2) The card itself: download + parse the PNG once (cached for Import), then fill the fields
+    loadAiccCard(char.id).then(({ card }) => {
+        if (!stillOn()) return;
+        fillAiccCardPreview(card, char.name);
+        if (loadingNote) loadingNote.style.display = 'none';
+    }).catch(err => {
+        if (!stillOn()) return;
+        debugLog('[AICharacterCards] preview card load error:', err.message);
+        if (loadingNote) {
+            loadingNote.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Could not load the card definition: ${escapeHtml(err.message)}`;
+        }
     });
 }
 

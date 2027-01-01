@@ -28,6 +28,12 @@ function debugLog(...args) { _debugLog?.(...args); }
 
 export const aiccMetadataCache = new Map();
 
+// Parsed card cache: id -> Promise<{ card, buffer, detail }>. Keeps the downloaded PNG in memory
+// so the preview and the import reuse one download (the PNGs can be several MB) and the preview
+// can show the real card fields (description / first message / greetings / ...) before importing.
+export const aiccCardCache = new Map();
+const AICC_CARD_CACHE_MAX = 3;
+
 // ── URL helpers ──────────────────────────────────────────
 
 export function aiccIdFromFullPath(fullPath) {
@@ -316,4 +322,32 @@ export function buildAiccCharacterCard(detail, pngBuffer) {
         source_format: parsed.format,
     };
     return card;
+}
+
+/**
+ * Load and parse a card's PNG once (cached). Returns { card, buffer, detail }.
+ * Used by both the preview modal and the import so a card is downloaded only once per session.
+ */
+export async function loadAiccCard(id) {
+    const key = String(id);
+    if (aiccCardCache.has(key)) return aiccCardCache.get(key);
+    const pending = (async () => {
+        const detail = await fetchAiccCardDetail(key);
+        const pngUrl = aiccPngUrl(detail);
+        if (!pngUrl) throw new Error('No card file available on AICharacterCards');
+        const buffer = await fetchAiccPngFromUrl(pngUrl);
+        if (!buffer) throw new Error('Could not download the card PNG');
+        const card = buildAiccCharacterCard(detail, buffer);
+        if (!card || !card.data?.name) throw new Error('The downloaded PNG has no embedded character card data');
+        return { card, buffer, detail };
+    })();
+    aiccCardCache.set(key, pending);
+    pending.catch(() => { if (aiccCardCache.get(key) === pending) aiccCardCache.delete(key); });
+    // Prune the oldest entries so a browsing session does not hold many MB of PNGs.
+    while (aiccCardCache.size > AICC_CARD_CACHE_MAX) {
+        const oldest = aiccCardCache.keys().next().value;
+        if (oldest === key) break;
+        aiccCardCache.delete(oldest);
+    }
+    return pending;
 }
