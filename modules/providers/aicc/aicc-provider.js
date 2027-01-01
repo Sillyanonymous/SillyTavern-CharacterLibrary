@@ -28,6 +28,8 @@ class AiccProvider extends ProviderBase {
     get id() { return 'aicc'; }
     get name() { return 'AICharacterCards'; }
     get icon() { return 'fa-solid fa-address-card'; }
+    // Site favicon is a plain 32x32 .ico with no CORP header, so it loads directly as <img>.
+    get iconUrl() { return 'https://aicharactercards.com/favicon.ico'; }
     get browseView() { return aiccBrowseView; }
 
     // ── Lifecycle ───────────────────────────────────────────
